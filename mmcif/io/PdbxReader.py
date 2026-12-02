@@ -40,6 +40,10 @@ __license__ = "Apache 2.0"
 
 logger = logging.getLogger(__name__)
 
+# Upper bound on distinct values remembered per loop_ column for value sharing
+# (keeps the lookup small for columns that rarely repeat, e.g. atom_site.id).
+MAX_SHARED_VALUES_PER_COLUMN = 65536
+
 
 class PdbxReader(object):
     """Utilities for reading mmCIF for data files and dictionaries."""
@@ -309,16 +313,25 @@ class PdbxReader(object):
                         else:
                             self.__syntaxError("Unexpected reserved word after loop declaration: %s" % (reservedWord))
 
+                # Per-column lookup of values already seen in this loop_, so identical values
+                # share one string object (memory only - every stored value is unchanged).
+                valueCaches = [{} for _ in curCategory.getAttributeList()]
+
                 # Read the table of data for this loop_ -
                 while True:
                     curRow = []
                     curCategory.append(curRow)
 
-                    for _ in curCategory.getAttributeList():
-                        if curWord is not None:
-                            curRow.append(curWord)
-                        elif curQuotedString is not None:
-                            curRow.append(curQuotedString)
+                    for ii, _ in enumerate(curCategory.getAttributeList()):
+                        curValue = curWord if curWord is not None else curQuotedString
+                        if curValue is not None:
+                            cache = valueCaches[ii]
+                            sharedValue = cache.get(curValue)
+                            if sharedValue is None:
+                                sharedValue = curValue
+                                if len(cache) < MAX_SHARED_VALUES_PER_COLUMN:
+                                    cache[curValue] = curValue
+                            curRow.append(sharedValue)
 
                         curCatName, curAttName, curQuotedString, curWord = next(tokenizer)
 
