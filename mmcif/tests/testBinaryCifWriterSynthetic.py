@@ -7,6 +7,7 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import msgpack
 
@@ -14,6 +15,7 @@ from mmcif.api.DataCategory import DataCategory
 from mmcif.api.PdbxContainers import DataContainer
 from mmcif.io.BinaryCifReader import BinaryCifReader
 from mmcif.io.BinaryCifWriter import BinaryCifEncoders, BinaryCifWriter
+from mmcif.io.IoAdapterPy import IoAdapterPy
 
 
 class BinaryCifWriterSyntheticTests(unittest.TestCase):
@@ -185,6 +187,32 @@ class BinaryCifWriterSyntheticTests(unittest.TestCase):
         self.assertEqual(self._fixed_point_factor(column), 100)
         self.assertEqual(self._float_src_type(column), 32)
         self.assertEqual(decoded_values, [12.36, -1.23])
+
+    def testIoAdapterPassesCoordinateDecimalPlaces(self):
+        category = DataCategory("atom_site")
+        for attribute_name in ("Cartn_x", "B_iso_or_equiv"):
+            category.appendAttribute(attribute_name)
+        category.append(["12.3456", "23.43"])
+        category.append(["-1.2344", "17.51"])
+        container = DataContainer("task1")
+        container.append(category)
+
+        for decimal_places, expected in ((None, [[12.346, -1.234], [23.43, 17.51]]), (1, [[12.3, -1.2], [23.4, 17.5]])):
+            with self.subTest(decimal_places=decimal_places):
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    file_path = os.path.join(tmp_dir, "adapter.bcif")
+                    io_adapter = IoAdapterPy(raiseExceptions=True)
+                    with mock.patch("mmcif.io.IoAdapterPy.logger") as adapter_logger:
+                        self.assertTrue(
+                            io_adapter.writeFile(file_path, [container], fmt="bcif", coordinateDecimalPlaces=decimal_places)
+                        )
+                    adapter_logger.warning.assert_not_called()
+                    decoded_category = io_adapter.readFile(file_path, fmt="bcif")[0].getObj("atom_site")
+                decoded_values = [
+                    decoded_category.getColumn(decoded_category.getAttributeIndex(attribute_name))
+                    for attribute_name in ("Cartn_x", "B_iso_or_equiv")
+                ]
+                self.assertEqual(decoded_values, expected)
 
     def testInvalidCoordinateDecimalPlaces(self):
         for value in (-1, 1.5, True, "2"):
