@@ -196,6 +196,7 @@ class IoAdapterPy(IoAdapterBase):
         useFloat64=False,
         copyInputData=False,
         ignoreCastErrors=False,
+        coordinateDecimalPlaces=None,
         **kwargs
     ):
         """Write input list of data containers to the specified output file path in mmCIF or BCIF format.
@@ -226,6 +227,9 @@ class IoAdapterPy(IoAdapterBase):
             useFloat64 (bool, optional): store floats with 64 bit precision (for BCIF files only). Defaults to False.
             copyInputData (bool, optional): make a new copy input data (for BCIF files only). Defaults to False.
             ignoreCastErrors (bool, optional): suppress errors when casting attribute types with dictionaryApi. Defaults to False.
+            coordinateDecimalPlaces (int, optional): decimal places stored for Cartesian coordinate and atomic displacement
+                items (for BCIF files only; see BinaryCifWriter and mmcif.io.config.COORDINATE_ITEMS). Values are rounded
+                to that precision. Defaults to None, the configured precision of each item.
 
             **kwargs: Placeholder for unsupported key value pairs
 
@@ -272,6 +276,7 @@ class IoAdapterPy(IoAdapterBase):
                     useFloat64=useFloat64,
                     copyInputData=copyInputData,
                     ignoreCastErrors=ignoreCastErrors,
+                    coordinateDecimalPlaces=coordinateDecimalPlaces,
                 )
                 bcifW.serialize(outputFilePath, containerList)
             else:
