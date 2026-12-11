@@ -117,9 +117,10 @@ CARTESIAN_COORDINATE_ITEMS = (
     "_flr_FPS_MPP_atom_position.zcoord",
 )
 
-# Atomic displacement items. Without config.COORDINATE_DECIMAL_PLACES = n
-# they keep their own precision from BinaryCifEncodingConfig.FLOAT_ITEM_CONFIGS
-# (U matrix: 4 decimal places; B_iso_or_equiv items: detected from the data).
+# Atomic displacement items. They keep their own precision from
+# BinaryCifEncodingConfig.FLOAT_ITEM_CONFIGS (U matrix: 4 decimal places; B_iso_or_equiv
+# items: detected from the data); config.COORDINATE_DECIMAL_PLACES = n only caps it at n
+# decimal places, so values are never padded with extra decimal places.
 ATOMIC_DISPLACEMENT_ITEMS = (
     "_atom_site.B_iso_or_equiv",
     "_atom_site_anisotrop.U[1][1]",
@@ -132,8 +133,9 @@ ATOMIC_DISPLACEMENT_ITEMS = (
 )
 
 # Items whose precision is set by config.COORDINATE_DECIMAL_PLACES (or, for one writer,
-# BinaryCifWriter(coordinateDecimalPlaces=n)): when n is given, all of these are stored
-# with n decimal places (FixedPoint factor 10**n).
+# BinaryCifWriter(coordinateDecimalPlaces=n)): when n is given, Cartesian coordinates are
+# stored with n decimal places (FixedPoint factor 10**n), and atomic displacement items
+# with at most n (factor min(own factor, 10**n)).
 COORDINATE_ITEMS = CARTESIAN_COORDINATE_ITEMS + ATOMIC_DISPLACEMENT_ITEMS
 
 
@@ -250,9 +252,10 @@ class BinaryCifEncodingConfig:
     MAX_FIXED_POINT_DECIMAL_PLACES = 4
     FIXED_POINT_TOLERANCE = 1.0e-6
 
-    # Decimal places for every item in COORDINATE_ITEMS (Cartesian coordinates,
-    # B_iso_or_equiv items and the anisotropic U matrix), stored with FixedPoint
-    # factor 10**n. None: each item keeps its own precision from FLOAT_ITEM_CONFIGS
+    # Decimal places for the items in COORDINATE_ITEMS: Cartesian coordinates are
+    # stored with FixedPoint factor 10**n; B_iso_or_equiv items and the anisotropic
+    # U matrix with at most n (their own factor when that is smaller, so they are
+    # never padded). None: each item keeps its own precision from FLOAT_ITEM_CONFIGS
     # (3 decimal places for coordinates, 4 for U, B detected from the data).
     # A value below the input precision is lossy and nothing in the file records it:
     # meant for computed/predicted models, not archive entries.
@@ -289,7 +292,7 @@ class BinaryCifEncodingConfig:
         },
 
         # ---- Anisotropic displacement U matrix: factor 10000, FixedPoint -> Delta -> IntegerPacking -> ByteArray ----
-        # In ATOMIC_DISPLACEMENT_ITEMS: config.COORDINATE_DECIMAL_PLACES = n uses factor 10**n instead.
+        # In ATOMIC_DISPLACEMENT_ITEMS: config.COORDINATE_DECIMAL_PLACES = n caps the factor at 10**n.
         "_atom_site_anisotrop.U[1][1]": FloatEncodingConfig(10000, ["Delta", "IntegerPacking", "ByteArray"]),
         "_atom_site_anisotrop.U[1][2]": FloatEncodingConfig(10000, ["Delta", "IntegerPacking", "ByteArray"]),
         "_atom_site_anisotrop.U[1][3]": FloatEncodingConfig(10000, ["Delta", "IntegerPacking", "ByteArray"]),
@@ -305,11 +308,11 @@ class BinaryCifEncodingConfig:
         #       and prepend the "FixedPoint" step to the encoder list with that factor.
         "_atom_site.occupancy": FloatEncodingConfig(None, ["RunLength", "IntegerPacking", "ByteArray"]),
 
-        # In ATOMIC_DISPLACEMENT_ITEMS: config.COORDINATE_DECIMAL_PLACES = n uses factor 10**n instead.
+        # In ATOMIC_DISPLACEMENT_ITEMS: config.COORDINATE_DECIMAL_PLACES = n caps the factor at 10**n.
         "_atom_site.B_iso_or_equiv": FloatEncodingConfig(None, ["RunLength", "IntegerPacking", "ByteArray"]),
         "_ihm_sphere_obj_site.rmsf": FloatEncodingConfig(None, ["RunLength", "IntegerPacking", "ByteArray"]),
 
-        # In ATOMIC_DISPLACEMENT_ITEMS: config.COORDINATE_DECIMAL_PLACES = n uses factor 10**n instead.
+        # In ATOMIC_DISPLACEMENT_ITEMS: config.COORDINATE_DECIMAL_PLACES = n caps the factor at 10**n.
         "_ihm_starting_model_coord.B_iso_or_equiv": FloatEncodingConfig(None, ["RunLength", "IntegerPacking", "ByteArray"]),
     })
 

@@ -131,7 +131,7 @@ class BinaryCifWriterSyntheticTests(unittest.TestCase):
             ("atom_site_anisotrop", "U[1][1]", ["0.1234", "0.2345"], 2, 100, [0.12, 0.23]),
             ("atom_site_anisotrop", "U[3][3]", ["0.1234", "0.2345"], 3, 1000, [0.123, 0.235]),
             ("atom_site", "B_iso_or_equiv", ["23.43", "17.51"], 1, 10, [23.4, 17.5]),
-            ("atom_site", "B_iso_or_equiv", ["23.45", "17.5"], 3, 1000, [23.45, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.45", "17.5"], 3, 100, [23.45, 17.5]),  # capped, not padded
             ("ihm_starting_model_coord", "B_iso_or_equiv", ["23.43", "17.51"], 1, 10, [23.4, 17.5]),
         ]
         for category_name, attribute_name, values, decimal_places, factor, expected in cases:
@@ -141,6 +141,46 @@ class BinaryCifWriterSyntheticTests(unittest.TestCase):
                 )
                 self.assertEqual(self._fixed_point_factor(column), factor)
                 self.assertEqual(decoded_values, expected)
+
+    def testAtomicDisplacementItemsAreCappedNotPadded(self):
+        # Displacement items keep their own factor when it is smaller than 10**n;
+        # Cartesian coordinates always get exactly 10**n.
+        cases = [
+            ("atom_site", "B_iso_or_equiv", ["23.45", "17.5"], 3, 100, [23.45, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.45", "17.5"], 6, 100, [23.45, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.4", "17.5"], 2, 10, [23.4, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.4567", "17.5"], 2, 100, [23.46, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.456789", "17.5"], 2, 100, [23.46, 17.5]),  # no detectable own factor
+            ("atom_site", "B_iso_or_equiv", ["23.456789", "17.5"], 6, 1000000, [23.456789, 17.5]),
+            ("ihm_starting_model_coord", "B_iso_or_equiv", ["23.45", "17.5"], 4, 100, [23.45, 17.5]),
+            ("atom_site_anisotrop", "U[1][1]", ["0.1234", "0.2345"], 4, 10000, [0.1234, 0.2345]),
+            ("atom_site_anisotrop", "U[1][1]", ["0.1234", "0.2345"], 6, 10000, [0.1234, 0.2345]),
+            ("atom_site_anisotrop", "U[1][2]", ["-0.0123", "0.0045"], 3, 1000, [-0.012, 0.005]),
+            ("atom_site", "Cartn_x", ["12.3", "1.5"], 4, 10000, [12.3, 1.5]),
+        ]
+        for category_name, attribute_name, values, decimal_places, factor, expected in cases:
+            for via_config in (False, True):
+                with self.subTest(item="_%s.%s" % (category_name, attribute_name), values=values, decimal_places=decimal_places, via_config=via_config):
+                    if via_config:
+                        config.COORDINATE_DECIMAL_PLACES = decimal_places
+                        column, decoded_values = self._serialize_column(category_name, attribute_name, values)
+                        config.reset()
+                    else:
+                        column, decoded_values = self._serialize_column(
+                            category_name, attribute_name, values, coordinateDecimalPlaces=decimal_places
+                        )
+                    self.assertEqual(self._fixed_point_factor(column), factor)
+                    self.assertEqual(decoded_values, expected)
+
+    def testCappedDisplacementItemsKeepMask(self):
+        column, decoded_values = self._serialize_column(
+            "atom_site", "B_iso_or_equiv", ["23.45", "?", ".", "17.5"], coordinateDecimalPlaces=3
+        )
+        self.assertEqual(self._fixed_point_factor(column), 100)
+        self.assertIsNotNone(column["mask"])
+        self.assertEqual(decoded_values[0], 23.45)
+        self.assertEqual(decoded_values[3], 17.5)
+        self.assertEqual(decoded_values[1:3], ["?", "."])
 
     def testCoordinateDecimalPlacesLeaveOtherItemsUnchanged(self):
         cases = [

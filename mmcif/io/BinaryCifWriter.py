@@ -28,6 +28,8 @@
 #   11-Dec-2026 dwp
 #   - Coordinate precision also read from mmcif.io.config.config.COORDINATE_DECIMAL_PLACES
 #     at encode time; the coordinateDecimalPlaces argument overrides it.
+#   - The requested precision only caps atomic displacement items (B, U): they keep
+#     their own factor when it is smaller, so they are never padded.
 ##
 
 import logging
@@ -41,6 +43,7 @@ from mmcif.api.PdbxContainers import CifName
 from mmcif.io.BinaryCifReader import BinaryCifDecoders
 from mmcif.io.config import (
     BCIF_CONFIG,
+    ATOMIC_DISPLACEMENT_ITEMS,
     COORDINATE_ITEMS,
     DEFAULT_FIXED_POINT_INTEGER_CHAIN,
     DEFAULT_INTEGER_CHAIN,
@@ -99,8 +102,9 @@ class BinaryCifWriter(object):
             coordinateDecimalPlaces (int, optional): decimal places stored for Cartesian coordinate and
                 atomic displacement items (mmcif.io.config.COORDINATE_ITEMS, e.g. _atom_site.Cartn_x,
                 _atom_site.B_iso_or_equiv, _ihm_starting_model_coord.B_iso_or_equiv,
-                _atom_site_anisotrop.U[1][1]); values are rounded to that
-                precision. Overrides mmcif.io.config.config.COORDINATE_DECIMAL_PLACES for this writer.
+                _atom_site_anisotrop.U[1][1]). Cartesian coordinates are stored with exactly that
+                precision; atomic displacement items are rounded to it only when their own precision
+                (below) is higher, so they are never padded with extra decimal places. Overrides mmcif.io.config.config.COORDINATE_DECIMAL_PLACES for this writer.
                 Defaults to None: use config.COORDINATE_DECIMAL_PLACES, which is set process-wide and
                 reaches writers created by other code too (e.g. IoAdapterPy, rcsb.utils.io); if that is
                 also None, the configured precision of each item: 3 decimal places for Cartesian
@@ -327,8 +331,8 @@ class BinaryCifEncoders(object):
             defaultStringEncoding (str, optional): default encoding for string data . Defaults to "utf-8".
             storeStringsAsBytes (bool, optional): strings are stored as bytes. Defaults to True.
             useFloat64 (bool, optional): store floats in 64 bit precision. Defaults to True.
-            coordinateDecimalPlaces (int, optional): decimal places stored for Cartesian coordinate and
-                atomic displacement items (mmcif.io.config.COORDINATE_ITEMS). Defaults to None:
+            coordinateDecimalPlaces (int, optional): decimal places stored for Cartesian coordinates, and the
+                maximum for atomic displacement items (mmcif.io.config.COORDINATE_ITEMS). Defaults to None:
                 config.COORDINATE_DECIMAL_PLACES, read at encode time, else the configured precision
                 of each item.
         """
@@ -900,16 +904,26 @@ class BinaryCifEncoders(object):
 
         # Configured float items with a fixed factor use their configured
         # factor and post-FixedPoint integer chain. Items in COORDINATE_ITEMS
-        # use the requested precision, if any, instead of their configured
-        # (fixed or auto-detected) factor: this writer's coordinateDecimalPlaces,
+        # use the requested precision, if any: this writer's coordinateDecimalPlaces,
         # else config.COORDINATE_DECIMAL_PLACES (read here, so a change applies
-        # to writers that already exist).
+        # to writers that already exist). Cartesian coordinates get exactly that
+        # precision. Atomic displacement items (B, U) are only capped at it: they
+        # keep their own (fixed or auto-detected) factor when that is smaller, so
+        # their values are never padded with extra decimal places.
         configuredFactor = itemConfig.factor if itemConfig is not None else None
         coordinateDecimalPlaces = self.__coordinateDecimalPlaces
         if coordinateDecimalPlaces is None:
             coordinateDecimalPlaces = BCIF_CONFIG.COORDINATE_DECIMAL_PLACES
         if itemConfig is not None and coordinateDecimalPlaces is not None and itemName in COORDINATE_ITEMS:
-            configuredFactor = 10**coordinateDecimalPlaces
+            requestedFactor = 10**coordinateDecimalPlaces
+            if itemName in ATOMIC_DISPLACEMENT_ITEMS:
+                ownFactor = configuredFactor
+                if ownFactor is None:
+                    ownFactor = self.__getFloatFixedPointFactor(maskedColDataList)
+                # No own factor: the data has more decimal places than FixedPoint detection allows
+                configuredFactor = requestedFactor if ownFactor is None else min(ownFactor, requestedFactor)
+            else:
+                configuredFactor = requestedFactor
         if configuredFactor is not None:
             factor = configuredFactor
             encoderList = [("FixedPoint", factor)] + itemConfig.integer_chain
