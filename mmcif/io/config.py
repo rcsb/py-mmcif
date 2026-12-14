@@ -6,6 +6,7 @@
 #
 ##
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Optional, List
@@ -56,8 +57,9 @@ FIXED_POINT_CANDIDATE_INTEGER_CHAINS = [
 
 
 # Cartesian coordinate items. They are stored with DEFAULT_COORDINATE_DECIMAL_PLACES
-# decimal places (FixedPoint factor 1000) unless the writer is given another
-# precision with BinaryCifWriter(coordinateDecimalPlaces=n).
+# decimal places (FixedPoint factor 1000) unless config.COORDINATE_DECIMAL_PLACES
+# (or BinaryCifWriter(coordinateDecimalPlaces=n)) sets another precision.
+# DEFAULT_COORDINATE_DECIMAL_PLACES is only read at import: changing it later has no effect.
 DEFAULT_COORDINATE_DECIMAL_PLACES = 3
 COORDINATE_INTEGER_CHAIN = ("Delta", "IntegerPacking", "ByteArray")
 CARTESIAN_COORDINATE_ITEMS = (
@@ -115,9 +117,10 @@ CARTESIAN_COORDINATE_ITEMS = (
     "_flr_FPS_MPP_atom_position.zcoord",
 )
 
-# Atomic displacement items. Without BinaryCifWriter(coordinateDecimalPlaces=n)
-# they keep their own precision from BinaryCifEncodingConfig.FLOAT_ITEM_CONFIGS
-# (U matrix: 4 decimal places; B_iso_or_equiv items: detected from the data).
+# Atomic displacement items. They keep their own precision from
+# BinaryCifEncodingConfig.FLOAT_ITEM_CONFIGS (U matrix: 4 decimal places; B_iso_or_equiv
+# items: detected from the data); config.COORDINATE_DECIMAL_PLACES = n only caps it at n
+# decimal places, so values are never padded with extra decimal places.
 ATOMIC_DISPLACEMENT_ITEMS = (
     "_atom_site.B_iso_or_equiv",
     "_atom_site_anisotrop.U[1][1]",
@@ -129,9 +132,34 @@ ATOMIC_DISPLACEMENT_ITEMS = (
     "_ihm_starting_model_coord.B_iso_or_equiv",
 )
 
-# Items whose precision is set by BinaryCifWriter(coordinateDecimalPlaces=n):
-# when n is given, all of these are stored with n decimal places (FixedPoint factor 10**n).
+# Items whose precision is set by config.COORDINATE_DECIMAL_PLACES (or, for one writer,
+# BinaryCifWriter(coordinateDecimalPlaces=n)): when n is given, Cartesian coordinates are
+# stored with n decimal places (FixedPoint factor 10**n), and atomic displacement items
+# with at most n (factor min(own factor, 10**n)).
 COORDINATE_ITEMS = CARTESIAN_COORDINATE_ITEMS + ATOMIC_DISPLACEMENT_ITEMS
+
+
+def check_coordinate_decimal_places(value, name="coordinateDecimalPlaces"):
+    """Raise ValueError unless value is None or a non-negative integer."""
+    if value is None:
+        return
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError("%s must be None or a non-negative integer, got %r" % (name, value))
+
+
+def _check_bool(value, name):
+    if not isinstance(value, bool):
+        raise TypeError("%s must be a bool, got %r" % (name, value))
+
+
+def _check_non_negative_int(value, name):
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError("%s must be a non-negative integer, got %r" % (name, value))
+
+
+def _check_positive_number(value, name):
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not value > 0:
+        raise ValueError("%s must be a positive number, got %r" % (name, value))
 
 
 @dataclass(frozen=True)
@@ -182,7 +210,23 @@ class FloatEncodingConfig:
 
 
 class BinaryCifEncodingConfig:
-    """Container for all BinaryCifWriter float-encoding configuration."""
+    """Container for all BinaryCifWriter float-encoding configuration.
+
+    The options below (the UPPER_CASE names in _OPTION_CHECKS) can be changed at
+    runtime on the shared instance, mmcif.io.config.config (also BCIF_CONFIG).
+    BinaryCifWriter reads them when it encodes, so a change applies to every
+    BCIF file written afterwards in this process, including through
+    IoAdapterPy and packages that use it (e.g. rcsb.utils.io):
+
+        from mmcif.io.config import config
+        config.COORDINATE_DECIMAL_PLACES = 2
+
+    Values are checked when set. config.reset() restores the defaults, and
+    config.override(...) sets options for a with block only. The settings are
+    process-wide and not thread-local: don't use different values in threads
+    that write at the same time. Worker processes started with "spawn" don't
+    inherit them, so set them in the worker as well.
+    """
 
     # -----------------------------------------------------------------------
     # Global float-encoding switches
@@ -208,6 +252,26 @@ class BinaryCifEncodingConfig:
     MAX_FIXED_POINT_DECIMAL_PLACES = 4
     FIXED_POINT_TOLERANCE = 1.0e-6
 
+    # Decimal places for the items in COORDINATE_ITEMS: Cartesian coordinates are
+    # stored with FixedPoint factor 10**n; B_iso_or_equiv items and the anisotropic
+    # U matrix with at most n (their own factor when that is smaller, so they are
+    # never padded). None: each item keeps its own precision from FLOAT_ITEM_CONFIGS
+    # (3 decimal places for coordinates, 4 for U, B detected from the data).
+    # A value below the input precision is lossy and nothing in the file records it:
+    # meant for computed/predicted models, not archive entries.
+    # BinaryCifWriter(coordinateDecimalPlaces=n) overrides it for one writer.
+    COORDINATE_DECIMAL_PLACES = None
+
+    # Options that can be set at runtime, with the check each new value must pass.
+    _OPTION_CHECKS = MappingProxyType({
+        "USE_STRING_FLOAT_FALLBACK": _check_bool,
+        "STRING_FALLBACK_MIN_DECIMAL_PLACES": _check_non_negative_int,
+        "COMPARE_ALL_FIXED_POINT_CHAINS": _check_bool,
+        "MAX_FIXED_POINT_DECIMAL_PLACES": _check_non_negative_int,
+        "FIXED_POINT_TOLERANCE": _check_positive_number,
+        "COORDINATE_DECIMAL_PLACES": check_coordinate_decimal_places,
+    })
+
     # -----------------------------------------------------------------------
     # Float item configuration
     # -----------------------------------------------------------------------
@@ -221,14 +285,14 @@ class BinaryCifEncodingConfig:
     FLOAT_ITEM_CONFIGS = MappingProxyType({
 
         # ---- Cartesian coordinates (CARTESIAN_COORDINATE_ITEMS): factor 10**DEFAULT_COORDINATE_DECIMAL_PLACES ----
-        # BinaryCifWriter(coordinateDecimalPlaces=n) uses factor 10**n for these items instead.
+        # config.COORDINATE_DECIMAL_PLACES = n uses factor 10**n for these items instead.
         **{
             item_name: FloatEncodingConfig(10**DEFAULT_COORDINATE_DECIMAL_PLACES, list(COORDINATE_INTEGER_CHAIN))
             for item_name in CARTESIAN_COORDINATE_ITEMS
         },
 
         # ---- Anisotropic displacement U matrix: factor 10000, FixedPoint -> Delta -> IntegerPacking -> ByteArray ----
-        # In ATOMIC_DISPLACEMENT_ITEMS: BinaryCifWriter(coordinateDecimalPlaces=n) uses factor 10**n instead.
+        # In ATOMIC_DISPLACEMENT_ITEMS: config.COORDINATE_DECIMAL_PLACES = n caps the factor at 10**n.
         "_atom_site_anisotrop.U[1][1]": FloatEncodingConfig(10000, ["Delta", "IntegerPacking", "ByteArray"]),
         "_atom_site_anisotrop.U[1][2]": FloatEncodingConfig(10000, ["Delta", "IntegerPacking", "ByteArray"]),
         "_atom_site_anisotrop.U[1][3]": FloatEncodingConfig(10000, ["Delta", "IntegerPacking", "ByteArray"]),
@@ -244,11 +308,11 @@ class BinaryCifEncodingConfig:
         #       and prepend the "FixedPoint" step to the encoder list with that factor.
         "_atom_site.occupancy": FloatEncodingConfig(None, ["RunLength", "IntegerPacking", "ByteArray"]),
 
-        # In ATOMIC_DISPLACEMENT_ITEMS: BinaryCifWriter(coordinateDecimalPlaces=n) uses factor 10**n instead.
+        # In ATOMIC_DISPLACEMENT_ITEMS: config.COORDINATE_DECIMAL_PLACES = n caps the factor at 10**n.
         "_atom_site.B_iso_or_equiv": FloatEncodingConfig(None, ["RunLength", "IntegerPacking", "ByteArray"]),
         "_ihm_sphere_obj_site.rmsf": FloatEncodingConfig(None, ["RunLength", "IntegerPacking", "ByteArray"]),
 
-        # In ATOMIC_DISPLACEMENT_ITEMS: BinaryCifWriter(coordinateDecimalPlaces=n) uses factor 10**n instead.
+        # In ATOMIC_DISPLACEMENT_ITEMS: config.COORDINATE_DECIMAL_PLACES = n caps the factor at 10**n.
         "_ihm_starting_model_coord.B_iso_or_equiv": FloatEncodingConfig(None, ["RunLength", "IntegerPacking", "ByteArray"]),
     })
 
@@ -267,6 +331,56 @@ class BinaryCifEncodingConfig:
             FloatEncodingConfig or None
         """
         return cls.FLOAT_ITEM_CONFIGS.get(itemName)
+
+    # -----------------------------------------------------------------------
+    # Runtime overrides
+    # -----------------------------------------------------------------------
+
+    def __setattr__(self, name, value):
+        """Set an option, checking its name and value.
+
+        Raises:
+            AttributeError: name is not a settable option (e.g. a typo, or FLOAT_ITEM_CONFIGS)
+            TypeError, ValueError: value has the wrong type or is out of range
+        """
+        check = self._OPTION_CHECKS.get(name)
+        if check is None:
+            raise AttributeError(
+                "'%s' is not a settable BinaryCIF encoding option; settable options: %s" % (name, ", ".join(self._OPTION_CHECKS))
+            )
+        check(value, name)
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        raise AttributeError("use reset() to restore option defaults")
+
+    def reset(self, *names):
+        """Restore the named options (all options if none are named) to their defaults."""
+        for name in names:
+            if name not in self._OPTION_CHECKS:
+                raise AttributeError("'%s' is not a settable BinaryCIF encoding option" % name)
+        for name in names or list(self._OPTION_CHECKS):
+            self.__dict__.pop(name, None)
+
+    @contextmanager
+    def override(self, **options):
+        """Set options for the duration of a with block, then restore their previous values.
+
+        Example:
+            with config.override(COORDINATE_DECIMAL_PLACES=2):
+                writer.serialize(filePath, containerList)
+        """
+        saved = {name: self.__dict__[name] for name in options if name in self.__dict__}
+        try:
+            for name, value in options.items():
+                setattr(self, name, value)
+            yield self
+        finally:
+            for name in options:
+                if name in saved:
+                    self.__dict__[name] = saved[name]
+                else:
+                    self.__dict__.pop(name, None)
 
 
 FORCED_FLOAT_ITEMS = BinaryCifEncodingConfig.FLOAT_ITEM_CONFIGS
@@ -324,6 +438,7 @@ def validate_binary_cif_config():
     return True
 
 
-BCIF_CONFIG = BinaryCifEncodingConfig()
+# The shared, runtime-settable encoding configuration (see BinaryCifEncodingConfig).
+config = BCIF_CONFIG = BinaryCifEncodingConfig()
 
 validate_binary_cif_config()

@@ -7,7 +7,6 @@
 import os
 import tempfile
 import unittest
-from unittest import mock
 
 import msgpack
 
@@ -16,9 +15,13 @@ from mmcif.api.PdbxContainers import DataContainer
 from mmcif.io.BinaryCifReader import BinaryCifReader
 from mmcif.io.BinaryCifWriter import BinaryCifEncoders, BinaryCifWriter
 from mmcif.io.IoAdapterPy import IoAdapterPy
+from mmcif.io.config import config
 
 
 class BinaryCifWriterSyntheticTests(unittest.TestCase):
+    def tearDown(self):
+        config.reset()
+
     def _serialize_column(self, category_name, attribute_name, values, **writer_kwargs):
         category = DataCategory(category_name)
         category.appendAttribute(attribute_name)
@@ -128,7 +131,7 @@ class BinaryCifWriterSyntheticTests(unittest.TestCase):
             ("atom_site_anisotrop", "U[1][1]", ["0.1234", "0.2345"], 2, 100, [0.12, 0.23]),
             ("atom_site_anisotrop", "U[3][3]", ["0.1234", "0.2345"], 3, 1000, [0.123, 0.235]),
             ("atom_site", "B_iso_or_equiv", ["23.43", "17.51"], 1, 10, [23.4, 17.5]),
-            ("atom_site", "B_iso_or_equiv", ["23.45", "17.5"], 3, 1000, [23.45, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.45", "17.5"], 3, 100, [23.45, 17.5]),  # capped, not padded
             ("ihm_starting_model_coord", "B_iso_or_equiv", ["23.43", "17.51"], 1, 10, [23.4, 17.5]),
         ]
         for category_name, attribute_name, values, decimal_places, factor, expected in cases:
@@ -138,6 +141,46 @@ class BinaryCifWriterSyntheticTests(unittest.TestCase):
                 )
                 self.assertEqual(self._fixed_point_factor(column), factor)
                 self.assertEqual(decoded_values, expected)
+
+    def testAtomicDisplacementItemsAreCappedNotPadded(self):
+        # Displacement items keep their own factor when it is smaller than 10**n;
+        # Cartesian coordinates always get exactly 10**n.
+        cases = [
+            ("atom_site", "B_iso_or_equiv", ["23.45", "17.5"], 3, 100, [23.45, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.45", "17.5"], 6, 100, [23.45, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.4", "17.5"], 2, 10, [23.4, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.4567", "17.5"], 2, 100, [23.46, 17.5]),
+            ("atom_site", "B_iso_or_equiv", ["23.456789", "17.5"], 2, 100, [23.46, 17.5]),  # no detectable own factor
+            ("atom_site", "B_iso_or_equiv", ["23.456789", "17.5"], 6, 1000000, [23.456789, 17.5]),
+            ("ihm_starting_model_coord", "B_iso_or_equiv", ["23.45", "17.5"], 4, 100, [23.45, 17.5]),
+            ("atom_site_anisotrop", "U[1][1]", ["0.1234", "0.2345"], 4, 10000, [0.1234, 0.2345]),
+            ("atom_site_anisotrop", "U[1][1]", ["0.1234", "0.2345"], 6, 10000, [0.1234, 0.2345]),
+            ("atom_site_anisotrop", "U[1][2]", ["-0.0123", "0.0045"], 3, 1000, [-0.012, 0.005]),
+            ("atom_site", "Cartn_x", ["12.3", "1.5"], 4, 10000, [12.3, 1.5]),
+        ]
+        for category_name, attribute_name, values, decimal_places, factor, expected in cases:
+            for via_config in (False, True):
+                with self.subTest(item="_%s.%s" % (category_name, attribute_name), values=values, decimal_places=decimal_places, via_config=via_config):
+                    if via_config:
+                        config.COORDINATE_DECIMAL_PLACES = decimal_places
+                        column, decoded_values = self._serialize_column(category_name, attribute_name, values)
+                        config.reset()
+                    else:
+                        column, decoded_values = self._serialize_column(
+                            category_name, attribute_name, values, coordinateDecimalPlaces=decimal_places
+                        )
+                    self.assertEqual(self._fixed_point_factor(column), factor)
+                    self.assertEqual(decoded_values, expected)
+
+    def testCappedDisplacementItemsKeepMask(self):
+        column, decoded_values = self._serialize_column(
+            "atom_site", "B_iso_or_equiv", ["23.45", "?", ".", "17.5"], coordinateDecimalPlaces=3
+        )
+        self.assertEqual(self._fixed_point_factor(column), 100)
+        self.assertIsNotNone(column["mask"])
+        self.assertEqual(decoded_values[0], 23.45)
+        self.assertEqual(decoded_values[3], 17.5)
+        self.assertEqual(decoded_values[1:3], ["?", "."])
 
     def testCoordinateDecimalPlacesLeaveOtherItemsUnchanged(self):
         cases = [
@@ -188,7 +231,62 @@ class BinaryCifWriterSyntheticTests(unittest.TestCase):
         self.assertEqual(self._float_src_type(column), 32)
         self.assertEqual(decoded_values, [12.36, -1.23])
 
-    def testIoAdapterPassesCoordinateDecimalPlaces(self):
+    def testInvalidCoordinateDecimalPlaces(self):
+        for value in (-1, 1.5, True, "2"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    BinaryCifWriter(dictionaryApi=None, coordinateDecimalPlaces=value)
+                with self.assertRaises(ValueError):
+                    BinaryCifEncoders(coordinateDecimalPlaces=value)
+
+    def testConfigCoordinateDecimalPlaces(self):
+        cases = [
+            ("atom_site", "Cartn_x", ["12.3456", "-1.2344"], 2, 100, [12.35, -1.23]),
+            ("atom_site", "B_iso_or_equiv", ["23.43", "17.51"], 1, 10, [23.4, 17.5]),
+            ("atom_site_anisotrop", "U[1][1]", ["0.1234", "0.2345"], 3, 1000, [0.123, 0.235]),
+        ]
+        for category_name, attribute_name, values, decimal_places, factor, expected in cases:
+            with self.subTest(item="_%s.%s" % (category_name, attribute_name), decimal_places=decimal_places):
+                config.COORDINATE_DECIMAL_PLACES = decimal_places
+                column, decoded_values = self._serialize_column(category_name, attribute_name, values)
+                self.assertEqual(self._fixed_point_factor(column), factor)
+                self.assertEqual(decoded_values, expected)
+        # Other configured items keep their precision
+        column, decoded_values = self._serialize_column("atom_site", "occupancy", ["0.55", "1.0"])
+        self.assertEqual(self._fixed_point_factor(column), 100)
+        self.assertEqual(decoded_values, [0.55, 1.0])
+
+    def testWriterArgumentOverridesConfig(self):
+        config.COORDINATE_DECIMAL_PLACES = 1
+        column, decoded_values = self._serialize_column("atom_site", "Cartn_x", ["12.3456", "-1.2344"], coordinateDecimalPlaces=2)
+        self.assertEqual(self._fixed_point_factor(column), 100)
+        self.assertEqual(decoded_values, [12.35, -1.23])
+
+    def testConfigIsReadAtEncodeTime(self):
+        category = DataCategory("atom_site")
+        category.appendAttribute("Cartn_x")
+        category.append(["12.3456"])
+        container = DataContainer("task1")
+        container.append(category)
+        writer = BinaryCifWriter(dictionaryApi=None, useAutoDetect=True)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for decimal_places, expected in ((None, 12.346), (1, 12.3), (None, 12.346)):
+                with self.subTest(decimal_places=decimal_places):
+                    config.COORDINATE_DECIMAL_PLACES = decimal_places
+                    file_path = os.path.join(tmp_dir, "reuse.bcif")
+                    self.assertTrue(writer.serialize(file_path, [container]))
+                    decoded = BinaryCifReader(storeStringsAsBytes=False).deserialize(file_path)
+                    self.assertEqual(decoded[0].getObj("atom_site").getValue("Cartn_x", 0), expected)
+
+    def testConfigOverrideScope(self):
+        with config.override(COORDINATE_DECIMAL_PLACES=1):
+            _, decoded_values = self._serialize_column("atom_site", "Cartn_x", ["12.3456"])
+            self.assertEqual(decoded_values, [12.3])
+        _, decoded_values = self._serialize_column("atom_site", "Cartn_x", ["12.3456"])
+        self.assertEqual(decoded_values, [12.346])
+
+    def testIoAdapterUsesConfigCoordinateDecimalPlaces(self):
+        # IoAdapterPy (and rcsb.utils.io, which uses it) needs no new argument
         category = DataCategory("atom_site")
         for attribute_name in ("Cartn_x", "B_iso_or_equiv"):
             category.appendAttribute(attribute_name)
@@ -199,28 +297,17 @@ class BinaryCifWriterSyntheticTests(unittest.TestCase):
 
         for decimal_places, expected in ((None, [[12.346, -1.234], [23.43, 17.51]]), (1, [[12.3, -1.2], [23.4, 17.5]])):
             with self.subTest(decimal_places=decimal_places):
+                config.COORDINATE_DECIMAL_PLACES = decimal_places
                 with tempfile.TemporaryDirectory() as tmp_dir:
                     file_path = os.path.join(tmp_dir, "adapter.bcif")
                     io_adapter = IoAdapterPy(raiseExceptions=True)
-                    with mock.patch("mmcif.io.IoAdapterPy.logger") as adapter_logger:
-                        self.assertTrue(
-                            io_adapter.writeFile(file_path, [container], fmt="bcif", coordinateDecimalPlaces=decimal_places)
-                        )
-                    adapter_logger.warning.assert_not_called()
+                    self.assertTrue(io_adapter.writeFile(file_path, [container], fmt="bcif"))
                     decoded_category = io_adapter.readFile(file_path, fmt="bcif")[0].getObj("atom_site")
                 decoded_values = [
                     decoded_category.getColumn(decoded_category.getAttributeIndex(attribute_name))
                     for attribute_name in ("Cartn_x", "B_iso_or_equiv")
                 ]
                 self.assertEqual(decoded_values, expected)
-
-    def testInvalidCoordinateDecimalPlaces(self):
-        for value in (-1, 1.5, True, "2"):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    BinaryCifWriter(dictionaryApi=None, coordinateDecimalPlaces=value)
-                with self.assertRaises(ValueError):
-                    BinaryCifEncoders(coordinateDecimalPlaces=value)
 
     def testSentinelsPreserveMaskAndRoundTrip(self):
         column, decoded_values = self._serialize_column(
