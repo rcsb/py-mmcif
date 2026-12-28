@@ -186,19 +186,26 @@ jobs:
           - script: python setup.py  sdist --dist-dir "$(System.DefaultWorkingDirectory)/dist"
             displayName: "Build source distribution"
             condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
-          #- script: python setup.py  bdist_wheel --dist-dir "$(System.DefaultWorkingDirectory)/dist"
-          #  displayName: "Build wheel"
-          #
+
+          # Build wheels
           - script: |
               rm -rf "$(System.DefaultWorkingDirectory)/build"
-              export CIBW_ARCHS_MACOS="x86_64 arm64"
               cibuildwheel --output-dir "$(System.DefaultWorkingDirectory)/dist" .
+            env: 
+              CIBW_ARCHS_MACOS: "x86_64 arm64"
             displayName: "Build binary wheels"
             condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
-          #
-          #- script: python setup.py  sdist --dist-dir "$(System.DefaultWorkingDirectory)/udist"
-          #  displayName: "Build source dist"
-          #
+
+          # Build newer python wheels -- MacOS pip by itself does not work for some reason
+          - script: |
+              python -m pip install --upgrade cibuildwheel==4.4.0
+              rm -rf "$(System.DefaultWorkingDirectory)/build"
+              cibuildwheel --output-dir "$(System.DefaultWorkingDirectory)/dist" .
+            env: 
+              CIBW_BUILD: "cp315*"
+              CIBW_ARCHS_MACOS: "x86_64 arm64"
+            displayName: "Build newer binary wheels"
+            condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
           # Check the install artifacts
           - script: ls -lR "$(System.DefaultWorkingDirectory)/dist" "$(System.DefaultWorkingDirectory)/dist"
             displayName: "Listing of installed software"
