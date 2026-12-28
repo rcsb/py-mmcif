@@ -1699,6 +1699,7 @@ mmcif.io.BinaryCifWriter.BinaryCifWriter        </code>
         <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
         <span class="n">copyInputData</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
         <span class="n">ignoreCastErrors</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+        <span class="n">coordinateDecimalPlaces</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
         <span class="o">**</span><span class="n">kwargs</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Create an instance of the binary CIF writer class.</span>
@@ -1720,6 +1721,21 @@ mmcif.io.BinaryCifWriter.BinaryCifWriter        </code>
 <span class="sd">            useFloat64 (bool, optional): store floats with 64 bit precision. Defaults to False.</span>
 <span class="sd">            copyInputData (bool, optional): make a new copy input data. Defaults to False.</span>
 <span class="sd">            ignoreCastErrors (bool, optional): suppress errors when casting attribute types with dictionaryApi. Defaults to False.</span>
+<span class="sd">            coordinateDecimalPlaces (int, optional): decimal places stored for Cartesian coordinate and</span>
+<span class="sd">                atomic displacement items (mmcif.io.config.COORDINATE_ITEMS, e.g. _atom_site.Cartn_x,</span>
+<span class="sd">                _atom_site.B_iso_or_equiv, _ihm_starting_model_coord.B_iso_or_equiv,</span>
+<span class="sd">                _atom_site_anisotrop.U[1][1]). Cartesian coordinates are stored with exactly that</span>
+<span class="sd">                precision; atomic displacement items are rounded to it only when their own precision</span>
+<span class="sd">                (below) is higher, so they are never padded with extra decimal places. Overrides mmcif.io.config.config.COORDINATE_DECIMAL_PLACES for this writer.</span>
+<span class="sd">                Defaults to None: use config.COORDINATE_DECIMAL_PLACES, which is set process-wide and</span>
+<span class="sd">                reaches writers created by other code too (e.g. IoAdapterPy, rcsb.utils.io); if that is</span>
+<span class="sd">                also None, the configured precision of each item: 3 decimal places for Cartesian</span>
+<span class="sd">                coordinates (config.DEFAULT_COORDINATE_DECIMAL_PLACES), 4 for the anisotropic U matrix,</span>
+<span class="sd">                and detected from the data for the B_iso_or_equiv items.</span>
+<span class="sd">                Note: a value lower than the number of decimal places in the input coordinates makes the</span>
+<span class="sd">                encoding lossy (e.g. 12.3456 is stored as 12.35 with 2). This also applies to the default</span>
+<span class="sd">                of 3 if the input has more decimal places (e.g. 0.000158 is stored as 0.0).</span>
+<span class="sd">                Higher values keep full precision, using float64 when float32 cannot hold it.</span>
 <span class="sd">            applyMolStarTypes: (bool, optional): If applyTypes is used, will use specific molstar hints. Defaults to True.</span>
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">__version</span> <span class="o">=</span> <span class="s2">"0.3.0"</span>
@@ -1734,6 +1750,8 @@ mmcif.io.BinaryCifWriter.BinaryCifWriter        </code>
         <span class="bp">self</span><span class="o">.</span><span class="n">__ignoreCastErrors</span> <span class="o">=</span> <span class="n">ignoreCastErrors</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">__applyMolStarTypes</span> <span class="o">=</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"applyMolStarTypes"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">__dch</span> <span class="o">=</span> <span class="n">DataCategoryHints</span><span class="p">()</span>
+        <span class="n">check_coordinate_decimal_places</span><span class="p">(</span><span class="n">coordinateDecimalPlaces</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">__coordinateDecimalPlaces</span> <span class="o">=</span> <span class="n">coordinateDecimalPlaces</span>
 
         <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useAutoDetect</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">__dApi</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"dictionaryApi is required when useAutoDetect is False"</span><span class="p">)</span>
@@ -1799,7 +1817,12 @@ mmcif.io.BinaryCifWriter.BinaryCifWriter        </code>
     <span class="c1"># Accept category/item names so encoder selection can use column-specific hints</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">__encodeColumnData</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">colDataList</span><span class="p">,</span> <span class="n">dataType</span><span class="p">,</span> <span class="n">catName</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">atName</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
         <span class="n">colMaskDict</span> <span class="o">=</span> <span class="kc">None</span>  <span class="c1"># Use None when no mask and not {} - per Mol* implementation</span>
-        <span class="n">enc</span> <span class="o">=</span> <span class="n">BinaryCifEncoders</span><span class="p">(</span><span class="n">defaultStringEncoding</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">__defaultStringEncoding</span><span class="p">,</span> <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">__storeStringsAsBytes</span><span class="p">,</span> <span class="n">useFloat64</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span><span class="p">)</span>
+        <span class="n">enc</span> <span class="o">=</span> <span class="n">BinaryCifEncoders</span><span class="p">(</span>
+            <span class="n">defaultStringEncoding</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">__defaultStringEncoding</span><span class="p">,</span>
+            <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">__storeStringsAsBytes</span><span class="p">,</span>
+            <span class="n">useFloat64</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span><span class="p">,</span>
+            <span class="n">coordinateDecimalPlaces</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">__coordinateDecimalPlaces</span><span class="p">,</span>
+        <span class="p">)</span>
         <span class="c1">#</span>
         <span class="n">typeEncoderD</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"string"</span><span class="p">:</span> <span class="s2">"StringArrayMasked"</span><span class="p">,</span> <span class="s2">"integer"</span><span class="p">:</span> <span class="s2">"IntArrayMasked"</span><span class="p">,</span> <span class="s2">"float"</span><span class="p">:</span> <span class="s2">"FloatArrayMasked"</span><span class="p">}</span>
         <span class="n">colMaskList</span> <span class="o">=</span> <span class="n">enc</span><span class="o">.</span><span class="n">getMask</span><span class="p">(</span><span class="n">colDataList</span><span class="p">)</span>
@@ -1912,7 +1935,7 @@ mmcif.io.BinaryCifWriter.BinaryCifWriter        </code>
 
 
 <h4 id="mmcif.io.BinaryCifWriter.BinaryCifWriter.__init__" class="doc doc-heading">
-<code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dictionaryApi</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">useAutoDetect</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">defaultStringEncoding</span><span class="o">=</span><span class="s1">'utf-8'</span><span class="p">,</span> <span class="n">applyTypes</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">useStringTypes</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">copyInputData</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">ignoreCastErrors</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span></code>
+<code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dictionaryApi</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">useAutoDetect</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">defaultStringEncoding</span><span class="o">=</span><span class="s1">'utf-8'</span><span class="p">,</span> <span class="n">applyTypes</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">useStringTypes</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">copyInputData</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">ignoreCastErrors</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">coordinateDecimalPlaces</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span></code>
 
   <span class="doc doc-properties">
       <small class="doc doc-property doc-property-special"><code>special</code></small>
@@ -1997,6 +2020,26 @@ requires the dictionary). Defaults to True.</p></td>
         <td><code>False</code></td>
       </tr>
       <tr>
+        <td><code>coordinateDecimalPlaces</code></td>
+        <td><code>int</code></td>
+        <td><p>decimal places stored for Cartesian coordinate and
+atomic displacement items (mmcif.io.config.COORDINATE_ITEMS, e.g. _atom_site.Cartn_x,
+_atom_site.B_iso_or_equiv, _ihm_starting_model_coord.B_iso_or_equiv,
+_atom_site_anisotrop.U[1][]). Cartesian coordinates are stored with exactly that
+precision; atomic displacement items are rounded to it only when their own precision
+(below) is higher, so they are never padded with extra decimal places. Overrides mmcif.io.config.config.COORDINATE_DECIMAL_PLACES for this writer.
+Defaults to None: use config.COORDINATE_DECIMAL_PLACES, which is set process-wide and
+reaches writers created by other code too (e.g. IoAdapterPy, rcsb.utils.io); if that is
+also None, the configured precision of each item: 3 decimal places for Cartesian
+coordinates (config.DEFAULT_COORDINATE_DECIMAL_PLACES), 4 for the anisotropic U matrix,
+and detected from the data for the B_iso_or_equiv items.
+Note: a value lower than the number of decimal places in the input coordinates makes the
+encoding lossy (e.g. 12.3456 is stored as 12.35 with 2). This also applies to the default
+of 3 if the input has more decimal places (e.g. 0.000158 is stored as 0.0).
+Higher values keep full precision, using float64 when float32 cannot hold it.</p></td>
+        <td><code>None</code></td>
+      </tr>
+      <tr>
         <td><code>applyMolStarTypes</code></td>
         <td></td>
         <td><p>(bool, optional): If applyTypes is used, will use specific molstar hints. Defaults to True.</p></td>
@@ -2017,6 +2060,7 @@ requires the dictionary). Defaults to True.</p></td>
     <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
     <span class="n">copyInputData</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
     <span class="n">ignoreCastErrors</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+    <span class="n">coordinateDecimalPlaces</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
     <span class="o">**</span><span class="n">kwargs</span>
 <span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Create an instance of the binary CIF writer class.</span>
@@ -2038,6 +2082,21 @@ requires the dictionary). Defaults to True.</p></td>
 <span class="sd">        useFloat64 (bool, optional): store floats with 64 bit precision. Defaults to False.</span>
 <span class="sd">        copyInputData (bool, optional): make a new copy input data. Defaults to False.</span>
 <span class="sd">        ignoreCastErrors (bool, optional): suppress errors when casting attribute types with dictionaryApi. Defaults to False.</span>
+<span class="sd">        coordinateDecimalPlaces (int, optional): decimal places stored for Cartesian coordinate and</span>
+<span class="sd">            atomic displacement items (mmcif.io.config.COORDINATE_ITEMS, e.g. _atom_site.Cartn_x,</span>
+<span class="sd">            _atom_site.B_iso_or_equiv, _ihm_starting_model_coord.B_iso_or_equiv,</span>
+<span class="sd">            _atom_site_anisotrop.U[1][1]). Cartesian coordinates are stored with exactly that</span>
+<span class="sd">            precision; atomic displacement items are rounded to it only when their own precision</span>
+<span class="sd">            (below) is higher, so they are never padded with extra decimal places. Overrides mmcif.io.config.config.COORDINATE_DECIMAL_PLACES for this writer.</span>
+<span class="sd">            Defaults to None: use config.COORDINATE_DECIMAL_PLACES, which is set process-wide and</span>
+<span class="sd">            reaches writers created by other code too (e.g. IoAdapterPy, rcsb.utils.io); if that is</span>
+<span class="sd">            also None, the configured precision of each item: 3 decimal places for Cartesian</span>
+<span class="sd">            coordinates (config.DEFAULT_COORDINATE_DECIMAL_PLACES), 4 for the anisotropic U matrix,</span>
+<span class="sd">            and detected from the data for the B_iso_or_equiv items.</span>
+<span class="sd">            Note: a value lower than the number of decimal places in the input coordinates makes the</span>
+<span class="sd">            encoding lossy (e.g. 12.3456 is stored as 12.35 with 2). This also applies to the default</span>
+<span class="sd">            of 3 if the input has more decimal places (e.g. 0.000158 is stored as 0.0).</span>
+<span class="sd">            Higher values keep full precision, using float64 when float32 cannot hold it.</span>
 <span class="sd">        applyMolStarTypes: (bool, optional): If applyTypes is used, will use specific molstar hints. Defaults to True.</span>
 <span class="sd">    """</span>
     <span class="bp">self</span><span class="o">.</span><span class="n">__version</span> <span class="o">=</span> <span class="s2">"0.3.0"</span>
@@ -2052,6 +2111,8 @@ requires the dictionary). Defaults to True.</p></td>
     <span class="bp">self</span><span class="o">.</span><span class="n">__ignoreCastErrors</span> <span class="o">=</span> <span class="n">ignoreCastErrors</span>
     <span class="bp">self</span><span class="o">.</span><span class="n">__applyMolStarTypes</span> <span class="o">=</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"applyMolStarTypes"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
     <span class="bp">self</span><span class="o">.</span><span class="n">__dch</span> <span class="o">=</span> <span class="n">DataCategoryHints</span><span class="p">()</span>
+    <span class="n">check_coordinate_decimal_places</span><span class="p">(</span><span class="n">coordinateDecimalPlaces</span><span class="p">)</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">__coordinateDecimalPlaces</span> <span class="o">=</span> <span class="n">coordinateDecimalPlaces</span>
 
     <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useAutoDetect</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">__dApi</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"dictionaryApi is required when useAutoDetect is False"</span><span class="p">)</span>
@@ -2221,14 +2282,20 @@ doi: 10.1371/journal.pcbi.1008247. PMID: 33075050; PMCID: PMC7595629.</p>
 
 <span class="sd">    """</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">defaultStringEncoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">,</span> <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">defaultStringEncoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">,</span> <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">coordinateDecimalPlaces</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Instantiate the binary CIF encoder class.</span>
 
 <span class="sd">        Args:</span>
 <span class="sd">            defaultStringEncoding (str, optional): default encoding for string data . Defaults to "utf-8".</span>
 <span class="sd">            storeStringsAsBytes (bool, optional): strings are stored as bytes. Defaults to True.</span>
 <span class="sd">            useFloat64 (bool, optional): store floats in 64 bit precision. Defaults to True.</span>
+<span class="sd">            coordinateDecimalPlaces (int, optional): decimal places stored for Cartesian coordinates, and the</span>
+<span class="sd">                maximum for atomic displacement items (mmcif.io.config.COORDINATE_ITEMS). Defaults to None:</span>
+<span class="sd">                config.COORDINATE_DECIMAL_PLACES, read at encode time, else the configured precision</span>
+<span class="sd">                of each item.</span>
 <span class="sd">        """</span>
+        <span class="n">check_coordinate_decimal_places</span><span class="p">(</span><span class="n">coordinateDecimalPlaces</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">__coordinateDecimalPlaces</span> <span class="o">=</span> <span class="n">coordinateDecimalPlaces</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">__defaultStringEncoding</span> <span class="o">=</span> <span class="n">defaultStringEncoding</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">__storeStringsAsBytes</span> <span class="o">=</span> <span class="n">storeStringsAsBytes</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="o">=</span> <span class="n">useFloat64</span>
@@ -2376,7 +2443,10 @@ doi: 10.1371/journal.pcbi.1008247. PMID: 33075050; PMCID: PMC7595629.</p>
 <span class="sd">            TypedArray: byte encoded packed data</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="n">dataType</span> <span class="o">==</span> <span class="s2">"float"</span><span class="p">:</span>
-            <span class="n">byteArrayType</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="s2">"float_64"</span><span class="p">]</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="s2">"float_32"</span><span class="p">]</span>
+            <span class="k">if</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"float_32"</span><span class="p">,</span> <span class="s2">"float_64"</span><span class="p">):</span>
+                <span class="n">byteArrayType</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span><span class="p">]</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">byteArrayType</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="s2">"float_64"</span><span class="p">]</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="s2">"float_32"</span><span class="p">]</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="k">if</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span><span class="p">:</span>
                 <span class="n">byteArrayType</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span><span class="p">]</span>
@@ -2501,11 +2571,19 @@ doi: 10.1371/journal.pcbi.1008247. PMID: 33075050; PMCID: PMC7595629.</p>
         <span class="k">if</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">and</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"float_32"</span><span class="p">,</span> <span class="s2">"float_64"</span><span class="p">]:</span>
             <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"Only float arrays can be encoded with FixedPoint: </span><span class="si">%s</span><span class="s2">"</span> <span class="o">%</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
 
-        <span class="n">srcType</span> <span class="o">=</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">or</span> <span class="p">(</span><span class="s2">"float_64"</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="k">else</span> <span class="s2">"float_32"</span><span class="p">)</span>
         <span class="n">encodedColDataList</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">__roundLikeMolStar</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="o">*</span> <span class="n">factor</span><span class="p">)</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">data</span><span class="p">]</span>
 
         <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">__fitsInt32</span><span class="p">(</span><span class="n">encodedColDataList</span><span class="p">):</span>
             <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"FixedPoint output does not fit in integer_32"</span><span class="p">)</span>
+
+        <span class="n">srcType</span> <span class="o">=</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span>
+        <span class="k">if</span> <span class="n">srcType</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">srcType</span> <span class="o">=</span> <span class="s2">"float_64"</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="k">else</span> <span class="s2">"float_32"</span>
+            <span class="c1"># srcType sets the decoded array type (e.g. Float32Array in Mol*):</span>
+            <span class="c1"># use float_64 when float_32 cannot hold the values at this factor.</span>
+            <span class="k">if</span> <span class="n">srcType</span> <span class="o">==</span> <span class="s2">"float_32"</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">__fitsFloat32AtFactor</span><span class="p">(</span><span class="n">encodedColDataList</span><span class="p">,</span> <span class="n">factor</span><span class="p">):</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"FixedPoint values at factor </span><span class="si">%r</span><span class="s2"> exceed float_32 precision; using float_64 srcType"</span><span class="p">,</span> <span class="n">factor</span><span class="p">)</span>
+                <span class="n">srcType</span> <span class="o">=</span> <span class="s2">"float_64"</span>
 
         <span class="n">encodingD</span> <span class="o">=</span> <span class="p">{</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">__toBytes</span><span class="p">(</span><span class="s2">"kind"</span><span class="p">):</span> <span class="bp">self</span><span class="o">.</span><span class="n">__toBytes</span><span class="p">(</span><span class="s2">"FixedPoint"</span><span class="p">),</span>
@@ -2537,6 +2615,58 @@ doi: 10.1371/journal.pcbi.1008247. PMID: 33075050; PMCID: PMC7595629.</p>
 <span class="sd">            bool: True if all values fit in signed 32-bit integer range, otherwise False</span>
 <span class="sd">        """</span>
         <span class="k">return</span> <span class="nb">all</span><span class="p">(</span><span class="o">-</span><span class="mi">2147483648</span> <span class="o">&lt;=</span> <span class="nb">int</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mi">2147483647</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">data</span><span class="p">)</span>
+
+    <span class="c1"># Check whether float_32 keeps the precision implied by a FixedPoint factor</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">__fitsFloat32AtFactor</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">fixedPointValues</span><span class="p">,</span> <span class="n">factor</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Check whether float_32 can hold FixedPoint values at the precision given by their factor.</span>
+
+<span class="sd">        The check is whether the value a reader rebuilds, k / factor, still rounds to k after</span>
+<span class="sd">        conversion to float_32. Testing k / factor rather than the raw input avoids false</span>
+<span class="sd">        failures on inputs that are exactly halfway at this factor (e.g. 12.355 at factor 100).</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            fixedPointValues (list): FixedPoint integers k (input values rounded at factor)</span>
+<span class="sd">            factor (int): FixedPoint factor giving the precision to keep</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            bool: True if every value survives a float_32 round trip at this factor, otherwise False</span>
+<span class="sd">        """</span>
+        <span class="c1"># If |k| &lt; 2**23 the float_32 error in k / factor is below 0.5 / factor, so rounding</span>
+        <span class="c1"># cannot change: skip the per-value check (the common case).</span>
+        <span class="k">if</span> <span class="nb">all</span><span class="p">(</span><span class="o">-</span><span class="n">FLOAT32_EXACT_FIXED_POINT_LIMIT</span> <span class="o">&lt;</span> <span class="n">k</span> <span class="o">&lt;</span> <span class="n">FLOAT32_EXACT_FIXED_POINT_LIMIT</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">fixedPointValues</span><span class="p">):</span>
+            <span class="k">return</span> <span class="kc">True</span>
+        <span class="n">decodedValues</span> <span class="o">=</span> <span class="p">[</span><span class="n">k</span> <span class="o">/</span> <span class="n">factor</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">fixedPointValues</span><span class="p">]</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">decodedValues32</span> <span class="o">=</span> <span class="n">struct</span><span class="o">.</span><span class="n">unpack</span><span class="p">(</span><span class="s2">"&lt;</span><span class="si">%d</span><span class="s2">f"</span> <span class="o">%</span> <span class="nb">len</span><span class="p">(</span><span class="n">decodedValues</span><span class="p">),</span> <span class="n">struct</span><span class="o">.</span><span class="n">pack</span><span class="p">(</span><span class="s2">"&lt;</span><span class="si">%d</span><span class="s2">f"</span> <span class="o">%</span> <span class="nb">len</span><span class="p">(</span><span class="n">decodedValues</span><span class="p">),</span> <span class="o">*</span><span class="n">decodedValues</span><span class="p">))</span>
+        <span class="k">except</span> <span class="ne">OverflowError</span><span class="p">:</span>  <span class="c1"># outside the float_32 range</span>
+            <span class="k">return</span> <span class="kc">False</span>
+        <span class="k">return</span> <span class="nb">all</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">__roundLikeMolStar</span><span class="p">(</span><span class="n">v32</span> <span class="o">*</span> <span class="n">factor</span><span class="p">)</span> <span class="o">==</span> <span class="n">k</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v32</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">fixedPointValues</span><span class="p">,</span> <span class="n">decodedValues32</span><span class="p">))</span>
+
+    <span class="c1"># Encode floats as a ByteArray, using float_64 if float_32 would lose the precision implied by factor</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">__encodeFloatByteArrayFallback</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">colDataList</span><span class="p">,</span> <span class="n">factor</span><span class="p">,</span> <span class="n">itemName</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Encode a float column as a ByteArray, keeping the precision implied by factor.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            colDataList (list): list of float values</span>
+<span class="sd">            factor (int): FixedPoint factor giving the precision to keep</span>
+<span class="sd">            itemName (str): item name used in log messages</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            (list, list): encoded data column, list of encoding instructions</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span><span class="p">:</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">colDataList</span><span class="p">,</span> <span class="n">FLOAT_BYTE_ARRAY_FALLBACK_CHAIN</span><span class="p">,</span> <span class="s2">"float"</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">values</span> <span class="o">=</span> <span class="p">[</span><span class="nb">float</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">colDataList</span><span class="p">]</span>
+            <span class="n">fixedPointValues</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">__roundLikeMolStar</span><span class="p">(</span><span class="n">v</span> <span class="o">*</span> <span class="n">factor</span><span class="p">)</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">values</span> <span class="k">if</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">v</span><span class="p">)]</span>
+            <span class="n">fitsFloat32</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__fitsFloat32AtFactor</span><span class="p">(</span><span class="n">fixedPointValues</span><span class="p">,</span> <span class="n">factor</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">OverflowError</span><span class="p">:</span>  <span class="c1"># value * factor overflows float_64</span>
+            <span class="n">fitsFloat32</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="k">if</span> <span class="n">fitsFloat32</span><span class="p">:</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">colDataList</span><span class="p">,</span> <span class="n">FLOAT_BYTE_ARRAY_FALLBACK_CHAIN</span><span class="p">,</span> <span class="s2">"float"</span><span class="p">)</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"Float values for </span><span class="si">%s</span><span class="s2"> at factor </span><span class="si">%r</span><span class="s2"> exceed float_32 precision; using float_64 ByteArray"</span><span class="p">,</span> <span class="n">itemName</span><span class="p">,</span> <span class="n">factor</span><span class="p">)</span>
+        <span class="n">encodedColData</span><span class="p">,</span> <span class="n">encodingDictL</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">TypedArray</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">colDataList</span><span class="p">),</span> <span class="s2">"float_64"</span><span class="p">),</span> <span class="n">FLOAT_BYTE_ARRAY_FALLBACK_CHAIN</span><span class="p">,</span> <span class="s2">"float"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">encodedColData</span><span class="o">.</span><span class="n">data</span><span class="p">,</span> <span class="n">encodingDictL</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">__getItemName</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">catName</span><span class="p">,</span> <span class="n">atName</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Return normalized _category.attribute item name."""</span>
@@ -2711,12 +2841,13 @@ doi: 10.1371/journal.pcbi.1008247. PMID: 33075050; PMCID: PMC7595629.</p>
                 <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">numericValues</span>
             <span class="p">]</span>
             <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">__fitsInt32</span><span class="p">(</span><span class="n">fixedPointValues</span><span class="p">):</span>
-                <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">colDataList</span><span class="p">,</span> <span class="n">FLOAT_BYTE_ARRAY_FALLBACK_CHAIN</span><span class="p">,</span> <span class="s2">"float"</span><span class="p">)</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"FixedPoint values for </span><span class="si">%s</span><span class="s2"> at factor </span><span class="si">%r</span><span class="s2"> do not fit in integer_32; using float ByteArray"</span><span class="p">,</span> <span class="n">itemName</span><span class="p">,</span> <span class="n">factor</span><span class="p">)</span>
+                <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">__encodeFloatByteArrayFallback</span><span class="p">(</span><span class="n">colDataList</span><span class="p">,</span> <span class="n">factor</span><span class="p">,</span> <span class="n">itemName</span><span class="p">)</span>
 
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">colDataList</span><span class="p">,</span> <span class="n">encoderList</span><span class="p">,</span> <span class="s2">"float"</span><span class="p">)</span>
         <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
             <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"Falling back from the fixed float chain for </span><span class="si">%s</span><span class="s2">: </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span> <span class="n">itemName</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">e</span><span class="p">))</span>
-            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">colDataList</span><span class="p">,</span> <span class="n">FLOAT_BYTE_ARRAY_FALLBACK_CHAIN</span><span class="p">,</span> <span class="s2">"float"</span><span class="p">)</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">__encodeFloatByteArrayFallback</span><span class="p">(</span><span class="n">colDataList</span><span class="p">,</span> <span class="n">factor</span><span class="p">,</span> <span class="n">itemName</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">floatArrayMaskedEncoder</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">colDataList</span><span class="p">,</span> <span class="n">colMaskList</span><span class="p">,</span> <span class="n">catName</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">atName</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Encode a float column, preserving its incompleteness mask."""</span>
@@ -2730,9 +2861,29 @@ doi: 10.1371/journal.pcbi.1008247. PMID: 33075050; PMCID: PMC7595629.</p>
         <span class="n">itemConfig</span> <span class="o">=</span> <span class="n">BCIF_CONFIG</span><span class="o">.</span><span class="n">get_float_item_config</span><span class="p">(</span><span class="n">itemName</span><span class="p">)</span>
 
         <span class="c1"># Configured float items with a fixed factor use their configured</span>
-        <span class="c1"># factor and post-FixedPoint integer chain.</span>
-        <span class="k">if</span> <span class="n">itemConfig</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">itemConfig</span><span class="o">.</span><span class="n">factor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">factor</span> <span class="o">=</span> <span class="n">itemConfig</span><span class="o">.</span><span class="n">factor</span>
+        <span class="c1"># factor and post-FixedPoint integer chain. Items in COORDINATE_ITEMS</span>
+        <span class="c1"># use the requested precision, if any: this writer's coordinateDecimalPlaces,</span>
+        <span class="c1"># else config.COORDINATE_DECIMAL_PLACES (read here, so a change applies</span>
+        <span class="c1"># to writers that already exist). Cartesian coordinates get exactly that</span>
+        <span class="c1"># precision. Atomic displacement items (B, U) are only capped at it: they</span>
+        <span class="c1"># keep their own (fixed or auto-detected) factor when that is smaller, so</span>
+        <span class="c1"># their values are never padded with extra decimal places.</span>
+        <span class="n">configuredFactor</span> <span class="o">=</span> <span class="n">itemConfig</span><span class="o">.</span><span class="n">factor</span> <span class="k">if</span> <span class="n">itemConfig</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">None</span>
+        <span class="n">coordinateDecimalPlaces</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__coordinateDecimalPlaces</span>
+        <span class="k">if</span> <span class="n">coordinateDecimalPlaces</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">coordinateDecimalPlaces</span> <span class="o">=</span> <span class="n">BCIF_CONFIG</span><span class="o">.</span><span class="n">COORDINATE_DECIMAL_PLACES</span>
+        <span class="k">if</span> <span class="n">itemConfig</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">coordinateDecimalPlaces</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">itemName</span> <span class="ow">in</span> <span class="n">COORDINATE_ITEMS</span><span class="p">:</span>
+            <span class="n">requestedFactor</span> <span class="o">=</span> <span class="mi">10</span><span class="o">**</span><span class="n">coordinateDecimalPlaces</span>
+            <span class="k">if</span> <span class="n">itemName</span> <span class="ow">in</span> <span class="n">ATOMIC_DISPLACEMENT_ITEMS</span><span class="p">:</span>
+                <span class="n">ownFactor</span> <span class="o">=</span> <span class="n">configuredFactor</span>
+                <span class="k">if</span> <span class="n">ownFactor</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">ownFactor</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__getFloatFixedPointFactor</span><span class="p">(</span><span class="n">maskedColDataList</span><span class="p">)</span>
+                <span class="c1"># No own factor: the data has more decimal places than FixedPoint detection allows</span>
+                <span class="n">configuredFactor</span> <span class="o">=</span> <span class="n">requestedFactor</span> <span class="k">if</span> <span class="n">ownFactor</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="nb">min</span><span class="p">(</span><span class="n">ownFactor</span><span class="p">,</span> <span class="n">requestedFactor</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">configuredFactor</span> <span class="o">=</span> <span class="n">requestedFactor</span>
+        <span class="k">if</span> <span class="n">configuredFactor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">factor</span> <span class="o">=</span> <span class="n">configuredFactor</span>
             <span class="n">encoderList</span> <span class="o">=</span> <span class="p">[(</span><span class="s2">"FixedPoint"</span><span class="p">,</span> <span class="n">factor</span><span class="p">)]</span> <span class="o">+</span> <span class="n">itemConfig</span><span class="o">.</span><span class="n">integer_chain</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">__encodeFixedPointChainOrFallback</span><span class="p">(</span>
                 <span class="n">maskedColDataList</span><span class="p">,</span>
@@ -2965,7 +3116,7 @@ doi: 10.1371/journal.pcbi.1008247. PMID: 33075050; PMCID: PMC7595629.</p>
 
 
 <h4 id="mmcif.io.BinaryCifWriter.BinaryCifEncoders.__init__" class="doc doc-heading">
-<code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">defaultStringEncoding</span><span class="o">=</span><span class="s1">'utf-8'</span><span class="p">,</span> <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span></code>
+<code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">defaultStringEncoding</span><span class="o">=</span><span class="s1">'utf-8'</span><span class="p">,</span> <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">coordinateDecimalPlaces</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
 
   <span class="doc doc-properties">
       <small class="doc doc-property doc-property-special"><code>special</code></small>
@@ -3006,18 +3157,33 @@ doi: 10.1371/journal.pcbi.1008247. PMID: 33075050; PMCID: PMC7595629.</p>
         <td><p>store floats in 64 bit precision. Defaults to True.</p></td>
         <td><code>False</code></td>
       </tr>
+      <tr>
+        <td><code>coordinateDecimalPlaces</code></td>
+        <td><code>int</code></td>
+        <td><p>decimal places stored for Cartesian coordinates, and the
+maximum for atomic displacement items (mmcif.io.config.COORDINATE_ITEMS). Defaults to None:
+config.COORDINATE_DECIMAL_PLACES, read at encode time, else the configured precision
+of each item.</p></td>
+        <td><code>None</code></td>
+      </tr>
   </tbody>
 </table>
         <details class="quote">
           <summary>Source code in <code>mmcif/io/BinaryCifWriter.py</code></summary>
-          <div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">defaultStringEncoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">,</span> <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+          <div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">defaultStringEncoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">,</span> <span class="n">storeStringsAsBytes</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">useFloat64</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">coordinateDecimalPlaces</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Instantiate the binary CIF encoder class.</span>
 
 <span class="sd">    Args:</span>
 <span class="sd">        defaultStringEncoding (str, optional): default encoding for string data . Defaults to "utf-8".</span>
 <span class="sd">        storeStringsAsBytes (bool, optional): strings are stored as bytes. Defaults to True.</span>
 <span class="sd">        useFloat64 (bool, optional): store floats in 64 bit precision. Defaults to True.</span>
+<span class="sd">        coordinateDecimalPlaces (int, optional): decimal places stored for Cartesian coordinates, and the</span>
+<span class="sd">            maximum for atomic displacement items (mmcif.io.config.COORDINATE_ITEMS). Defaults to None:</span>
+<span class="sd">            config.COORDINATE_DECIMAL_PLACES, read at encode time, else the configured precision</span>
+<span class="sd">            of each item.</span>
 <span class="sd">    """</span>
+    <span class="n">check_coordinate_decimal_places</span><span class="p">(</span><span class="n">coordinateDecimalPlaces</span><span class="p">)</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">__coordinateDecimalPlaces</span> <span class="o">=</span> <span class="n">coordinateDecimalPlaces</span>
     <span class="bp">self</span><span class="o">.</span><span class="n">__defaultStringEncoding</span> <span class="o">=</span> <span class="n">defaultStringEncoding</span>
     <span class="bp">self</span><span class="o">.</span><span class="n">__storeStringsAsBytes</span> <span class="o">=</span> <span class="n">storeStringsAsBytes</span>
     <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="o">=</span> <span class="n">useFloat64</span>
@@ -3176,7 +3342,10 @@ doi: 10.1371/journal.pcbi.1008247. PMID: 33075050; PMCID: PMC7595629.</p>
 <span class="sd">        TypedArray: byte encoded packed data</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">dataType</span> <span class="o">==</span> <span class="s2">"float"</span><span class="p">:</span>
-        <span class="n">byteArrayType</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="s2">"float_64"</span><span class="p">]</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="s2">"float_32"</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"float_32"</span><span class="p">,</span> <span class="s2">"float_64"</span><span class="p">):</span>
+            <span class="n">byteArrayType</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span><span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">byteArrayType</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="s2">"float_64"</span><span class="p">]</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="s2">"float_32"</span><span class="p">]</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="k">if</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span><span class="p">:</span>
             <span class="n">byteArrayType</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__bCifTypeCodeD</span><span class="p">[</span><span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span><span class="p">]</span>
@@ -3688,11 +3857,19 @@ FixedPoint values cannot be represented as signed integer_32.</p></td>
     <span class="k">if</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">and</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"float_32"</span><span class="p">,</span> <span class="s2">"float_64"</span><span class="p">]:</span>
         <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"Only float arrays can be encoded with FixedPoint: </span><span class="si">%s</span><span class="s2">"</span> <span class="o">%</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
 
-    <span class="n">srcType</span> <span class="o">=</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">or</span> <span class="p">(</span><span class="s2">"float_64"</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="k">else</span> <span class="s2">"float_32"</span><span class="p">)</span>
     <span class="n">encodedColDataList</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">__roundLikeMolStar</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="o">*</span> <span class="n">factor</span><span class="p">)</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">data</span><span class="p">]</span>
 
     <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">__fitsInt32</span><span class="p">(</span><span class="n">encodedColDataList</span><span class="p">):</span>
         <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"FixedPoint output does not fit in integer_32"</span><span class="p">)</span>
+
+    <span class="n">srcType</span> <span class="o">=</span> <span class="n">colTypedDataList</span><span class="o">.</span><span class="n">dtype</span>
+    <span class="k">if</span> <span class="n">srcType</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">srcType</span> <span class="o">=</span> <span class="s2">"float_64"</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">__useFloat64</span> <span class="k">else</span> <span class="s2">"float_32"</span>
+        <span class="c1"># srcType sets the decoded array type (e.g. Float32Array in Mol*):</span>
+        <span class="c1"># use float_64 when float_32 cannot hold the values at this factor.</span>
+        <span class="k">if</span> <span class="n">srcType</span> <span class="o">==</span> <span class="s2">"float_32"</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">__fitsFloat32AtFactor</span><span class="p">(</span><span class="n">encodedColDataList</span><span class="p">,</span> <span class="n">factor</span><span class="p">):</span>
+            <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"FixedPoint values at factor </span><span class="si">%r</span><span class="s2"> exceed float_32 precision; using float_64 srcType"</span><span class="p">,</span> <span class="n">factor</span><span class="p">)</span>
+            <span class="n">srcType</span> <span class="o">=</span> <span class="s2">"float_64"</span>
 
     <span class="n">encodingD</span> <span class="o">=</span> <span class="p">{</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">__toBytes</span><span class="p">(</span><span class="s2">"kind"</span><span class="p">):</span> <span class="bp">self</span><span class="o">.</span><span class="n">__toBytes</span><span class="p">(</span><span class="s2">"FixedPoint"</span><span class="p">),</span>
@@ -3736,9 +3913,29 @@ FixedPoint values cannot be represented as signed integer_32.</p></td>
     <span class="n">itemConfig</span> <span class="o">=</span> <span class="n">BCIF_CONFIG</span><span class="o">.</span><span class="n">get_float_item_config</span><span class="p">(</span><span class="n">itemName</span><span class="p">)</span>
 
     <span class="c1"># Configured float items with a fixed factor use their configured</span>
-    <span class="c1"># factor and post-FixedPoint integer chain.</span>
-    <span class="k">if</span> <span class="n">itemConfig</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">itemConfig</span><span class="o">.</span><span class="n">factor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="n">factor</span> <span class="o">=</span> <span class="n">itemConfig</span><span class="o">.</span><span class="n">factor</span>
+    <span class="c1"># factor and post-FixedPoint integer chain. Items in COORDINATE_ITEMS</span>
+    <span class="c1"># use the requested precision, if any: this writer's coordinateDecimalPlaces,</span>
+    <span class="c1"># else config.COORDINATE_DECIMAL_PLACES (read here, so a change applies</span>
+    <span class="c1"># to writers that already exist). Cartesian coordinates get exactly that</span>
+    <span class="c1"># precision. Atomic displacement items (B, U) are only capped at it: they</span>
+    <span class="c1"># keep their own (fixed or auto-detected) factor when that is smaller, so</span>
+    <span class="c1"># their values are never padded with extra decimal places.</span>
+    <span class="n">configuredFactor</span> <span class="o">=</span> <span class="n">itemConfig</span><span class="o">.</span><span class="n">factor</span> <span class="k">if</span> <span class="n">itemConfig</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">None</span>
+    <span class="n">coordinateDecimalPlaces</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__coordinateDecimalPlaces</span>
+    <span class="k">if</span> <span class="n">coordinateDecimalPlaces</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">coordinateDecimalPlaces</span> <span class="o">=</span> <span class="n">BCIF_CONFIG</span><span class="o">.</span><span class="n">COORDINATE_DECIMAL_PLACES</span>
+    <span class="k">if</span> <span class="n">itemConfig</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">coordinateDecimalPlaces</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">itemName</span> <span class="ow">in</span> <span class="n">COORDINATE_ITEMS</span><span class="p">:</span>
+        <span class="n">requestedFactor</span> <span class="o">=</span> <span class="mi">10</span><span class="o">**</span><span class="n">coordinateDecimalPlaces</span>
+        <span class="k">if</span> <span class="n">itemName</span> <span class="ow">in</span> <span class="n">ATOMIC_DISPLACEMENT_ITEMS</span><span class="p">:</span>
+            <span class="n">ownFactor</span> <span class="o">=</span> <span class="n">configuredFactor</span>
+            <span class="k">if</span> <span class="n">ownFactor</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">ownFactor</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">__getFloatFixedPointFactor</span><span class="p">(</span><span class="n">maskedColDataList</span><span class="p">)</span>
+            <span class="c1"># No own factor: the data has more decimal places than FixedPoint detection allows</span>
+            <span class="n">configuredFactor</span> <span class="o">=</span> <span class="n">requestedFactor</span> <span class="k">if</span> <span class="n">ownFactor</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="nb">min</span><span class="p">(</span><span class="n">ownFactor</span><span class="p">,</span> <span class="n">requestedFactor</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">configuredFactor</span> <span class="o">=</span> <span class="n">requestedFactor</span>
+    <span class="k">if</span> <span class="n">configuredFactor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">factor</span> <span class="o">=</span> <span class="n">configuredFactor</span>
         <span class="n">encoderList</span> <span class="o">=</span> <span class="p">[(</span><span class="s2">"FixedPoint"</span><span class="p">,</span> <span class="n">factor</span><span class="p">)]</span> <span class="o">+</span> <span class="n">itemConfig</span><span class="o">.</span><span class="n">integer_chain</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">__encodeFixedPointChainOrFallback</span><span class="p">(</span>
             <span class="n">maskedColDataList</span><span class="p">,</span>
