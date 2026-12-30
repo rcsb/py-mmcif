@@ -489,6 +489,25 @@ class DataCategoryTests(unittest.TestCase):
             logger.exception("Failing with %s", str(e))
             self.fail()
 
+    def testOpConditionCountsShortCircuit(self):
+        """Rows excluded by an earlier predicate need not have numeric values."""
+        dc = DataCategory("A", ["kind", "number"], [["selected", "2"], ["ignored", "?"], ["ignored", "."], ["selected", "1"]])
+        conditions = [("kind", "eq", "selected"), ("number", "gt(int)", 1)]
+        with self.subTest(method="countValuesWhereOpConditions"):
+            self.assertEqual(dc.countValuesWhereOpConditions(conditions), 1)
+        with self.subTest(method="getCombinationCountsWithConditions"):
+            self.assertEqual(dc.getCombinationCountsWithConditions(["number"], conditions), {("2",): 1})
+        self.assertEqual(dc.selectIndicesWhereOpConditions(conditions), [0])
+
+    def testOpConditionCountsStillValidateMatchingRows(self):
+        """Numeric conversion errors on rows matching earlier predicates are unchanged."""
+        dc = DataCategory("A", ["kind", "number"], [["selected", "?"]])
+        conditions = [("kind", "eq", "selected"), ("number", "gt(int)", 1)]
+        with self.assertRaises(ValueError):
+            dc.countValuesWhereOpConditions(conditions)
+        with self.assertRaises(ValueError):
+            dc.getCombinationCountsWithConditions(["number"], conditions)
+
 
 def suiteBase():
     suiteSelect = unittest.TestSuite()
@@ -515,6 +534,8 @@ def suiteSubclass():
     suiteSelect.addTest(DataCategoryTests("testReplaceValues"))
     suiteSelect.addTest(DataCategoryTests("testCompareAttributes"))
     suiteSelect.addTest(DataCategoryTests("testCompareValues"))
+    suiteSelect.addTest(DataCategoryTests("testOpConditionCountsShortCircuit"))
+    suiteSelect.addTest(DataCategoryTests("testOpConditionCountsStillValidateMatchingRows"))
     suiteSelect.addTest(DataCategoryTests("testCondSelectValues"))
     suiteSelect.addTest(DataCategoryTests("testCondOpSelectValues"))
     #

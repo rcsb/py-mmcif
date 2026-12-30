@@ -434,6 +434,8 @@ class DataCategory(DataCategoryBase):
                         ok = (row[idxD[atName]] in v) and ok
                     elif op == "not in":
                         ok = (row[idxD[atName]] not in v) and ok
+                    if not ok:
+                        break
                 if ok:
                     iCount += 1
 
@@ -593,6 +595,8 @@ class DataCategory(DataCategoryBase):
                         ok = (row[idxD[atName]] in v) and ok
                     elif op == "not in":
                         ok = (row[idxD[atName]] not in v) and ok
+                    if not ok:
+                        break
                 if ok:
                     ky = tuple([row[jj] for jj in idxL])
                     cD[ky] = cD[ky] + 1 if ky in cD else 1
